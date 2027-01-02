@@ -30,7 +30,7 @@ export type HomeShares = { /** Iron over the windows. */ bars: number; /** A gat
 export type Homes = HomeShares & { coping: string[]; iron: string[]; doors: string[]; town?: HomeShares & { at: [lat: number, lon: number]; reach: number } };
 /** Streets up close: the paint of the curbs of main streets, grass on the strip between two roadways, lamps with two arms on that strip, and the colors of shop awnings. */
 export type StreetLook = { curb?: string; median?: string; twinLamps?: boolean; awnings?: string[] };
-export type Look = { homes?: Homes; street?: StreetLook; /** Bushes under 3 m are low brown and olive cushions, as on dry Aegean hills. */ scrub?: boolean; front?: { bay: number; inset: number; sill: number; frame: number; brick: number; balconies?: boolean }; walls: string[]; roofs: string[]; ground: string; road: string; green: string; /** The country beyond an inland map's edge. */ wild?: string; /** Colors of pitched tile roofs, where small buildings usually have them. */ tiles?: string[]; /** How many of those small buildings have one, from 0 to 1. Without it, 0.85. The rest are flat. */ pitched?: number; /** Water tanks on flat roofs, and how many roofs have one, from 0 to 1. */ tanks?: { colors: string[]; share: number }; /** With `tiles`, gives low houses single slopes, gables and peaks at their own pitch, in these colors. */ clay?: string[]; /** Pines and firs instead of trees with round crowns. */ conifers?: boolean; /** Country roads: no sidewalks, crossings, street lamps or traffic lights. */ country?: boolean; /** Roads of bare concrete slabs instead of asphalt, with grass right up to them: no sidewalks, crosswalks, lane lines or traffic lights. */ concrete?: boolean; /** From this height in meters, wall colors fade toward stone and concrete, because towers are rarely brick. Without it, 40. */ brickTo?: number; /** How common glass fronts are, where 1 is typical and 0.5 is half as many. */ glass?: number; /** How much of the aerial photo shows on streets and roofs, where 1 is all of it. In narrow streets a photo mostly shows leaning buildings. Parks always show it. */ photo?: number; /** On a hilly map, streets and parks within this many meters of the center are painted in a second, sharper picture. It takes 22 MB of graphics memory. */ close?: number; /** Above this many meters over the map's zero, the ground shows all of the photo. For a mountain beside a town whose photo is from a satellite, too coarse for its streets. */ open?: number; /** The color of bare cliffs in high mountains, where snow in the photo stays white on them. Without it, cliffs are pale granite. */ rock?: string; /** What the bare rock is, so it is drawn with the right marks. Without it, cliffs look like old weathered granite. The color still comes from `rock`. */ stone?: Stone; /** How far the air is clear in a park, or in a city in the mountains, in meters, where 11,000 is typical. Thin mountain air is clearer. */ clear?: number; /** The far edge of the country around a park fades into the sky, for a map seen from high up in clear air. */ fades?: boolean };
+export type Look = { homes?: Homes; street?: StreetLook; /** Bushes under 3 m are low brown and olive cushions, as on dry Aegean hills. */ scrub?: boolean; front?: { bay: number; inset: number; sill: number; frame: number; brick: number; balconies?: boolean }; walls: string[]; roofs: string[]; ground: string; road: string; green: string; /** The country beyond an inland map's edge. */ wild?: string; /** The color of rivers, lakes and the sea, for brown or green water. Without it, they are blue, with the waves of the sea. */ water?: string; /** Colors of pitched tile roofs, where small buildings usually have them. */ tiles?: string[]; /** How many of those small buildings have one, from 0 to 1. Without it, 0.85. The rest are flat. */ pitched?: number; /** Water tanks on flat roofs, and how many roofs have one, from 0 to 1. */ tanks?: { colors: string[]; share: number }; /** With `tiles`, gives low houses single slopes, gables and peaks at their own pitch, in these colors. */ clay?: string[]; /** Pines and firs instead of trees with round crowns. */ conifers?: boolean; /** Country roads: no sidewalks, crossings, street lamps or traffic lights. */ country?: boolean; /** Roads of bare concrete slabs instead of asphalt, with grass right up to them: no sidewalks, crosswalks, lane lines or traffic lights. */ concrete?: boolean; /** From this height in meters, wall colors fade toward stone and concrete, because towers are rarely brick. Without it, 40. */ brickTo?: number; /** How common glass fronts are, where 1 is typical and 0.5 is half as many. */ glass?: number; /** How much of the aerial photo shows on streets and roofs, where 1 is all of it. In narrow streets a photo mostly shows leaning buildings. Parks always show it. */ photo?: number; /** On a hilly map, streets and parks within this many meters of the center are painted in a second, sharper picture. It takes 22 MB of graphics memory. */ close?: number; /** Above this many meters over the map's zero, the ground shows all of the photo. For a mountain beside a town whose photo is from a satellite, too coarse for its streets. */ open?: number; /** The color of bare cliffs in high mountains, where snow in the photo stays white on them. Without it, cliffs are pale granite. */ rock?: string; /** What the bare rock is, so it is drawn with the right marks. Without it, cliffs look like old weathered granite. The color still comes from `rock`. */ stone?: Stone; /** How far the air is clear in a park, or in a city in the mountains, in meters, where 11,000 is typical. Thin mountain air is clearer. */ clear?: number; /** The far edge of the country around a park fades into the sky, for a map seen from high up in clear air. */ fades?: boolean };
 
 /** The time of day. See light.ts. */
 const day = /* glsl */ `
@@ -190,8 +190,15 @@ export const buildingVertex = /* glsl */ `
   #endif
   #endif
   varying vec2 vWall; flat varying vec4 vBuild; varying vec3 vNormal2; varying vec3 vPos; varying float vDist;
+  #ifdef ROOMS
+  varying vec2 vRoomOffset;
+  #endif
   void main() {
     vWall = aWall; vPos = position;
+    #ifdef ROOMS
+    // Keep neighboring pixels precise even on walls miles from the map center.
+    vRoomOffset = position.xz - cameraPosition.xz;
+    #endif
     float both = floor(aTurn.w * 32767.0 + 0.5), known = floor(both / 8.0);
     vBuild = vec4(aLow.x, known, both - known * 8.0, aLow.y); vNormal2 = aTurn.xyz;
     #ifdef PAINT
@@ -235,6 +242,9 @@ export const buildingFragment = /* glsl */ `
   uniform float uDistrict;
   #endif
   varying vec2 vWall; flat varying vec4 vBuild; varying vec3 vNormal2; varying vec3 vPos; varying float vDist;
+  #ifdef ROOMS
+  varying vec2 vRoomOffset;
+  #endif
   uniform float uBrick; uniform vec4 uFront; // inset, sill, frame contrast, brick threshold
   #ifdef SURFACES
   ${concrete}
@@ -571,7 +581,7 @@ export const buildingFragment = /* glsl */ `
       if (useHere > 3.5) roomFar = 0.0;
       // How wide a bay is in meters, and the view in the room's own directions: across in the way the bays count, up, and in.
       vec3 side = normalize(vec3(-n.z, 0.0, n.x));
-      vec2 ga = vec2(dFdx(dot(vPos, side)), dFdy(dot(vPos, side))), gw = vec2(dFdx(vWall.x), dFdy(vWall.x));
+      vec2 ga = vec2(dFdx(dot(vRoomOffset, side.xz)), dFdy(dot(vRoomOffset, side.xz))), gw = vec2(dFdx(vWall.x), dFdy(vWall.x));
       float bayM = clamp(length(ga) / max(length(gw), 1e-5), 1.0, 9.0);
       vec3 view = vec3(dot(-eye, side) * (dot(ga, gw) < 0.0 ? -1.0 : 1.0), -eye.y, dot(eye, n));
       #endif
@@ -821,7 +831,7 @@ export const flatVertex = /* glsl */ `
 `;
 
 // Water, seen from anywhere: ripples up close, the sky on them, and the sun's glints. The sea and the rivers painted on the ground share this, so they match.
-// Comes after `fog`, which has the light, the air and the drawn sky, and needs uSky, uStorm and uTime. FEW_WAVES is for phones.
+// Comes after `fog`, which has the light, the air and the drawn sky, and needs uSky, uStorm and uTime. FEW_WAVES is for phones, and RIVER for water that only ripples.
 export const water = /* glsl */ `
   /** How far away the last of the waves are gone, in meters. */
   const float STILL = 2600.0;
@@ -849,6 +859,10 @@ export const water = /* glsl */ `
       #ifndef FEW_WAVES
       tip += lean(p, vec2(-0.62, 0.78), 12.3, 0.018, px);
       #endif
+      // A river has hardly any long waves in rows.
+      #ifdef RIVER
+      tip *= 0.3;
+      #endif
       if (px < 0.24 * 3.3) {
         #ifndef FEW_WAVES
         p += 1.2 * vec2(eddy(at.xz / 3.7 + 9.0), eddy(at.xz / 3.7 + 70.0));
@@ -857,14 +871,19 @@ export const water = /* glsl */ `
         tip += lean(p, vec2(0.45, 0.89), 3.3, 0.046, px) + lean(p, vec2(0.66, -0.75), 0.9, 0.050, px);
       }
       tip *= mix(0.35, 1.5, smoothstep(0.25, 0.75, wind));
-      // Under rain clouds no glints hide where the waves cross, and they read as a crosshatch. So they calm down there, and small uneven ripples without any direction take their place.
-      if (uStorm > 0.01) {
+      // Under rain clouds no glints hide where the waves cross, and they read as a crosshatch. So they calm down there, and small uneven ripples without any direction take their place. A river has some of those on any day.
+      #ifdef RIVER
+      float calm = max(uStorm, 0.5);
+      #else
+      float calm = uStorm;
+      #endif
+      if (calm > 0.01) {
         vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * at.xz;
         vec2 dimple = 0.10 * (vec2(eddy(q / 2.9 + uTime * 0.21), eddy(q / 2.9 + 60.0 - uTime * 0.17)) - 0.5) * (1.0 - smoothstep(0.12, 0.4, px / 2.9));
         #ifndef FEW_WAVES
         dimple += 0.10 * (vec2(eddy(at.xz / 1.1 + 20.0 - uTime * 0.5), eddy(at.xz / 1.1 + 80.0 + uTime * 0.6)) - 0.5) * (1.0 - smoothstep(0.12, 0.4, px / 1.1));
         #endif
-        tip = mix(tip, 0.22 * tip + dimple, uStorm);
+        tip = mix(tip, 0.22 * tip + dimple, calm);
       }
     }
     vec3 n = normalize(vec3(-tip.x, 1.0, -tip.y)), r = reflect(-eye, n);
@@ -888,9 +907,9 @@ const sand = /* glsl */ `
   vec3 sandy(vec3 color, vec3 real) { return color * clamp(0.62 + 0.6 * dot(real, vec3(0.3, 0.5, 0.2)), 0.7, 1.04); }
 `;
 
-/** Wild grass in the color that its rain gives it, with the light and dark of the photo: bushes, rocks and paths in it. */
+/** Wild grass in the color that its rain gives it, with the light and dark of the photo: bushes, rocks and paths in it. Where the photo is bright, golden grass is thin and bleached. In the tropics it stays green. */
 export const strawy = /* glsl */ `
-  vec3 strawy(vec3 color, vec3 real) { return color * clamp(0.5 + 1.1 * dot(real, vec3(0.3, 0.5, 0.2)), 0.55, 1.15); }
+  vec3 strawy(vec3 color, vec3 real) { float light = dot(real, vec3(0.3, 0.5, 0.2)); return mix(color, vec3(dot(color, vec3(0.3, 0.59, 0.11))), 0.65 * smoothstep(0.42, 0.62, light) * smoothstep(0.02, 0.08, color.r - color.g)) * clamp(0.5 + 1.1 * light, 0.55, 1.15); }
 `;
 
 /** Rain on the ground as seen from farther off: everything a little darker, and streets most, with the sky on them when they are seen from low down. A steep one sheds the water, so it shines less. */
@@ -922,10 +941,8 @@ export const flatFragment = /* glsl */ `
   void main() {
     // Before anything is left out, because a point's neighbors must still be there to compare with.
     float px = length(fwidth(vPos.xz));
-    #ifdef SUNKEN
-    // From the floor of a dry dock, which is below the sea, this layer would hide the sky.
+    // From below, such as the floor of a dry dock or the tracks in a cutting, this layer would hide the sky.
     if (cameraPosition.y < vPos.y) discard;
-    #endif
     vec3 c = uColor;
     #ifdef SHORE
     // Where the picture on the hills has a beach. Its edge fades into the empty sea, which is taken out.
@@ -1258,10 +1275,14 @@ export const terrainFragment = /* glsl */ `
     #endif
     #ifdef STRAW
     // A photo is put together from several seasons, so wild grass doesn't take its color from it.
-    // Where it grows is a coarse picture of its own, so it ends softly. Along the edge, bright ground turns to grass first and dark bushes last.
-    float straw = texture2D(uStraw, vec2(vPos.x, -vPos.z) / (2.0 * uHalf) + 0.5).r;
+    // Where it grows is a coarse picture of its own, read two sizes smaller, so it ends softly over some 50 meters. Along the edge, bright ground turns to grass first and dark bushes last.
+    float straw = textureLod(uStraw, vec2(vPos.x, -vPos.z) / (2.0 * uHalf) + 0.5, 2.0).r;
     straw = smoothstep(0.12, 0.7, straw + 0.5 * (dot(real, vec3(0.3, 0.5, 0.2)) - 0.35) * (1.0 - straw));
     real = mix(real, strawy(uWildColor, real), straw);
+    // The map's own colors show through a photo of a city. They would end the grass at a sharp line, so the open ground and the grass blend there too. Streets lie off the line between the two colors and stay.
+    vec3 turf = uWildColor - uGroundColor;
+    float turfy = 1.0 - smoothstep(0.02, 0.05, distance(plain.rgb, uGroundColor + turf * clamp(dot(plain.rgb - uGroundColor, turf) / dot(turf, turf), 0.0, 1.0)));
+    c = mix(c, uGroundColor + turf * straw, turfy);
     #endif
     #ifndef CLIFFS
     real *= 1.0 + 0.07 * grain * (1.0 - smoothstep(150.0, 420.0, vDist));
@@ -1404,7 +1425,7 @@ export const terrainFragment = /* glsl */ `
     #endif
     town *= 1.0 - 0.75 * max(paved, 1.0 - smoothstep(0.04, 0.11, distance(plain.rgb, uRoadColor))) * smeared(vPos.xz);
     #endif
-    c = mix(c, mix(mix(real, uWaterColor, 0.6), real, dry), uPhoto * mix(town, 0.4 + 0.6 * town, max(1.0 - dry, smoothstep(1.02, 1.12, plain.g / max(plain.r, 0.001)))));
+    c = mix(c, mix(mix(real, uWaterColor, 0.6), real, dry), uPhoto * mix(town, 0.4 + 0.6 * town, max(1.0 - dry, smoothstep(1.02, 1.12, c.g / max(c.r, 0.001)))));
     #endif
     // Snow settles on land, and little of it holds on a rock face.
     float settled = frostAt(vPos.y) * dry;
@@ -1920,10 +1941,19 @@ export const treeFragment = /* glsl */ `
   }
 `;
 
+// Gusts adapted from Jetpack City, flora/skin.ts and index.ts, as in explore/leaves.ts.
+// Copyright (c) 2026 dannomayernotabot, MIT (see DATA-LICENSE.md).
+export const treeGust = /* glsl */ `
+  float treeGust(vec2 at, float t) { return 0.55 + 0.45 * sin(t * 0.37 + dot(at, vec2(0.021, 0.013))); }
+`;
+
 export const treeShadowVertex = /* glsl */ `
   ${tree}
   uniform vec3 uSun;
   varying float vDist;
+  #ifdef DAPPLED
+  varying vec3 vShade;
+  #endif
   void main() {
     mat2 turn;
     vec3 p = shaped(position);
@@ -1934,6 +1964,9 @@ export const treeShadowVertex = /* glsl */ `
     vec2 ray = uSun.xz / uSun.y, off = p.xz - aTree.xy;
     p.xz -= ray * (p.y - aGround.x - dot(aGround.yz, off)) / max(0.3, 1.0 - dot(aGround.yz, ray));
     p.y = aGround.x + dot(aGround.yz, p.xz - aTree.xy) + (aGround.x == 0.0 ? 0.0 : 0.5);
+    #ifdef DAPPLED
+    vShade = p;
+    #endif
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vDist = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -1945,7 +1978,32 @@ export const treeShadowVertex = /* glsl */ `
 export const shadowFragment = /* glsl */ `
   uniform float uStorm; uniform float uFar; uniform float uDark; uniform vec3 uGround;
   varying float vDist;
-  void main() { gl_FragColor = vec4(vec3(0.13, 0.16, 0.24) * uGround, uDark * (1.0 - uStorm * 0.8) * (1.0 - smoothstep(uFar * 0.4, uFar, vDist))); }
+  #ifdef DAPPLED
+  varying vec3 vShade;
+  uniform vec4 uWalker;
+  uniform float uWind, uNight;
+  uniform highp sampler2D uDapple;
+  ${treeGust}
+  #endif
+  void main() {
+    float alpha = uDark * (1.0 - uStorm * 0.8) * (1.0 - smoothstep(uFar * 0.4, uFar, vDist));
+    #ifdef DAPPLED
+    if (uWalker.w > 0.0 && uNight < 1.0) {
+      // The same patch of ground must see the same gaps whichever crown wins the stencil.
+      vec2 p = vShade.xz;
+      vec2 dx = dFdx(p), dy = dFdy(p);
+      if (vDist < 24.0) {
+        float near = 1.0 - smoothstep(8.0, 24.0, distance(cameraPosition, vShade));
+        vec2 bend = sin(vec2(uWind * 1.7, uWind * 0.83) + mat2(1.3, -0.5, 0.7, 1.1) * p) * treeGust(p, uWind);
+        // 128 texels in eight metres. Filter by the ground footprint, not by the moving bend.
+        float level = 0.5 * log2(max(1.0, 256.0 * max(dot(dx, dx), dot(dy, dy))));
+        float light = textureLod(uDapple, (p - bend * 0.095) / 8.0, level).r;
+        alpha *= 1.0 + (0.139 - light) * near * (1.0 - uNight) * (1.0 - uStorm) * smoothstep(0.0, 12.0, uWalker.w);
+      }
+    }
+    #endif
+    gl_FragColor = vec4(vec3(0.13, 0.16, 0.24) * uGround, alpha);
+  }
 `;
 
 /** Streets around a person. `aRoad` is how far across, how far from the nearest crossing, half the road's width, and how far along. */

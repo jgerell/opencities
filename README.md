@@ -6,7 +6,9 @@
 
 OpenCities is a **100% open-source** 3D map of real cities and national parks. All of the code and city data is here. You can add to it with the AI you already use, and use any city in your own project for free.
 
-**See it live: [opencities.dev](https://opencities.dev)**. Pick an avatar and roam around any city, on foot, in a car that can jump, or on a magic carpet. Meet other people who are roaming the same city, and greet them with an emoji. Fly to a city's top five landmarks to earn its badge and a stamp in your passport. The site speaks 19 languages.
+**Making a game or an app?** Load a real city into three.js or React Three Fiber, with its buildings, streets, parks, water and landmarks in meters, and add your own car, drone or character. There is no key and no sign-up: `npm install opencities three`, then see [Use a city in your project](#use-a-city-in-your-project).
+
+**See it live: [opencities.dev](https://opencities.dev)**. Pick an avatar and roam around any city, on foot, in a car that can jump, or on a magic carpet. Meet other people who are roaming the same city, and greet them with an emoji. Fly to a city's top landmarks to earn its badge and a stamp in your passport. The site speaks 19 languages.
 
 ![The OpenCities home page, with Midtown Manhattan in 3D](docs/home.jpg)
 
@@ -26,7 +28,7 @@ Ask me which one I want to do, and suggest a few ideas for each:
 Show me the result before you open a pull request.
 ```
 
-Every new place follows [the same rules](AGENTS.md#the-rules-for-every-new-place): it has a real position on Earth, stays light and fast, lines up with its neighbors, and lists its five best-known landmarks, which become a tour on the site. That is how all the cities can one day join into [one map of the Earth](docs/shared-map.md).
+Every new place follows [the same rules](AGENTS.md#the-rules-for-every-new-place): it has a real position on Earth, stays light and fast, lines up with its neighbors, and lists its best-known landmarks, up to five, which become a tour on the site. That is how all the cities can one day join into [one map of the Earth](docs/shared-map.md).
 
 Six principles guide what goes in: [openness, working and breaking nothing, speed, staying true to the real place, simplicity and delight](CONTRIBUTING.md#our-six-principles). Our [vision and four priorities](docs/vision.md) say why we build it and what comes first.
 
@@ -50,13 +52,16 @@ You can add:
 </script>
 ```
 
-Or build your own 3D world on a real city, with `npm install opencities three`:
+Or build your own 3D world or game on a real city, with `npm install opencities three`:
 
 ```js
 import { loadCity } from "opencities/three";
 
 const city = await loadCity("us/chicago", { at: [41.8789, -87.6359], radius: 1000 });
 scene.add(city.group); // your own three.js scene, in meters
+
+car.position.copy(city.toScene([41.8789, -87.6359])); // a latitude and longitude, on the ground
+car.position.y = city.ground(car.position.x, car.position.z); // keep it on the ground as it drives
 ```
 
 The [package's page](packages/opencities/npm/README.md) shows the rest, including plain data for other tools. There are [examples](examples/README.md) to copy for [three.js](examples/three), [React](examples/react) and [CesiumJS](examples/cesium).

@@ -126,10 +126,18 @@ export function paintFlat(renderer: THREE.WebGLRenderer, paint: Paint, [west, no
   return target;
 }
 
+/** More finer squares than this, and the ground is made in pieces. Warsaw has 4,187. */
+const MANY_FINE = 5000;
+/** Eight by eight pieces of a height grid, which share the corners along their sides, so no gap opens between them. */
+const piecesOf = (across: number) => {
+  const wide = Math.ceil((across - 1) / 8), from = Array.from({ length: 8 }, (_, i) => i * wide).filter((i) => i < across - 1);
+  return from.flatMap((z0) => from.map((x0) => ({ x0, z0, x1: Math.min(across - 1, x0 + wide), z1: Math.min(across - 1, z0 + wide) })));
+};
+
 /** What the ground's shader has to know about the rock. Phones leave out the treetops, which cost the most. */
 const stoneDefines = (stone?: Stone, small = false) => (stone ? { STONE: STONES[stone].kind, SHOWS: `vec2(${STONES[stone].shows.map((v) => v.toFixed(3)).join(", ")})`, ...(!small && { CANOPY: 1 }) } : {});
 
-/** How many pixels show where wild grass grows: 8 to 16 meters each, so its edge is about as wide. */
+/** How many pixels show where wild grass grows: 8 to 16 meters each. The ground reads it four times coarser, so the edge is soft from the air too. */
 export const softSize = (half: number) => Math.min(2048, 2 ** Math.ceil(Math.log2((2 * half) / 16)));
 
 /** The hills, wearing the map's own colors until the photos arrive. `paint` holds the flat layers in the order they are painted. */
@@ -137,12 +145,15 @@ export function buildHills(hills: Hills, paint: Paint, uniforms: Record<string, 
   const { half, across } = hills, grid = terrainGrid(hills, heightsOf(hills), hills.fine && finerFor(hills));
   const straw = paint.find((p) => p.wild), grown = { value: null as THREE.Texture | null }, map = { value: null as THREE.Texture | null }, middle = { value: null as THREE.Texture | null };
   const cliff = stone ? sheerPicture(heightsOf(hills), across, half) : null;
-  const material = new THREE.ShaderMaterial({ defines: { PHOTO: 1, HILLS: 1, ...(uniforms.uPhotoAtlas && { STREAMED_SCENERY: 1 }), ...(cliffs && { CLIFFS: 1, ...grains().defines }), ...(country && { COUNTRY: 1 }), ...(rock && { ROCK: 1, ...(!stone && { SNOWY: 1 }) }), ...stoneDefines(stone, small), ...(bare && { BARE: 1 }), ...(hasSand(paint) && { SAND: 1 }), ...(straw && { STRAW: 1 }), ...(uniforms.uFestive && { FESTIVE: 1 }), ...(hills.level && { LEVEL: 1 }), ...(close && { CLOSE: close.half.toFixed(1) }), ...(small && { FEW_WAVES: 1 }) }, vertexShader: terrainVertex, fragmentShader: terrainFragment, uniforms: { ...uniforms, ...(cliffs && grains().uniforms), uPaint: map, uPaintClose: middle, ...(cliff && { uSheer: { value: cliff } }), uWalkColor: { value: new THREE.Color(close?.walk) }, uWaterColor: { value: new THREE.Color(LIGHT.water) }, uSandColor: { value: new THREE.Color(LIGHT.sand) }, uHalf: { value: half }, ...(straw && { uWildColor: { value: new THREE.Color(straw.color) }, uStraw: grown }), ...(bare && { uBeyond: { value: null }, uSeen: { value: 0 }, uBeyondHalf: { value: 1 } }), ...((rock || stone) && { uRock: { value: new THREE.Color(rock ?? STONES[stone!].color) } }) }, side: THREE.DoubleSide });
+  // Only from above, so whoever is in a cutting sees the sky.
+  const material = new THREE.ShaderMaterial({ defines: { PHOTO: 1, HILLS: 1, ...(uniforms.uPhotoAtlas && { STREAMED_SCENERY: 1 }), ...(cliffs && { CLIFFS: 1, ...grains().defines }), ...(country && { COUNTRY: 1 }), ...(rock && { ROCK: 1, ...(!stone && { SNOWY: 1 }) }), ...stoneDefines(stone, small), ...(bare && { BARE: 1 }), ...(hasSand(paint) && { SAND: 1 }), ...(straw && { STRAW: 1 }), ...(uniforms.uFestive && { FESTIVE: 1 }), ...(hills.level && { LEVEL: 1 }), ...(close && { CLOSE: close.half.toFixed(1) }), ...(small && { FEW_WAVES: 1 }), ...(uniforms.uWaterColor && { RIVER: 1 }) }, vertexShader: terrainVertex, fragmentShader: terrainFragment, uniforms: { ...uniforms, ...(cliffs && grains().uniforms), uPaint: map, uPaintClose: middle, ...(cliff && { uSheer: { value: cliff } }), uWalkColor: { value: new THREE.Color(close?.walk) }, uWaterColor: uniforms.uWaterColor ?? { value: new THREE.Color(LIGHT.water) }, uSandColor: { value: new THREE.Color(LIGHT.sand) }, uHalf: { value: half }, ...(straw && { uWildColor: { value: new THREE.Color(straw.color) }, uStraw: grown }), ...(bare && { uBeyond: { value: null }, uSeen: { value: 0 }, uBeyondHalf: { value: 1 } }), ...((rock || stone) && { uRock: { value: new THREE.Color(rock ?? STONES[stone!].color) } }) } });
   if (hills.tunnels) portals(material, hills.tunnels);
   const below = hills.pits?.length ? pitsOf(hills, hills.pits, material) : null;
   const patches = stream && across > PATCH_CELLS + 1 ? terrainPatches(hills, grid, groundOf(hills), material) : null;
-  const mesh = patches?.mesh ?? new THREE.Mesh(grid.exact({ x0: 0, z0: 0, x1: across - 1, z1: across - 1 }), material);
-  if (!patches) {
+  // A map with thousands of finer squares, such as one of tall cliffs, would freeze a phone if its ground were made at once. The city makes these pieces one by one.
+  const pieces = !patches && (hills.fine?.squares.length ?? 0) > MANY_FINE ? piecesOf(across) : null;
+  const mesh = patches?.mesh ?? (pieces ? new THREE.Group() : new THREE.Mesh(grid.exact({ x0: 0, z0: 0, x1: across - 1, z1: across - 1 }), material));
+  if (!patches && !pieces) {
     mesh.renderOrder = 5;
     mesh.frustumCulled = false;
   }
@@ -157,6 +168,13 @@ export function buildHills(hills: Hills, paint: Paint, uniforms: Record<string, 
     /** The picture of the land, parks and streets, for what lies on the ground beside them. */
     paint: { uPaint: map, uHalf: material.uniforms.uHalf },
     follow: patches?.follow,
+    /** Each makes one piece of the ground. Empty when the ground was made at once. */
+    pieces: (pieces ?? []).map((bounds) => () => {
+      if (closed) return;
+      const piece = new THREE.Mesh(grid.exact(bounds, true, true), material);
+      piece.renderOrder = 5;
+      mesh.add(piece);
+    }),
     status: () => patches?.status() ?? null,
     /** Paints the land, parks and streets into one picture, once. Where nothing is painted, the sea shows. */
     draw(renderer: THREE.WebGLRenderer, small: boolean) {
@@ -392,7 +410,7 @@ function pitsOf(hills: Hills, pits: Pit[], material: THREE.ShaderMaterial) {
   cutPits(material, pits);
   // Nothing is cut out of the floors and walls themselves. They say so with empty boxes, so the graphics chip draws them with the ground's own program and needn't prepare a second one.
   const none = { value: material.uniforms.uPitBox.value.map(() => new THREE.Vector4(1, 1, -1, -1)) };
-  const under = new THREE.ShaderMaterial({ defines: { ...material.defines }, vertexShader: material.vertexShader, fragmentShader: material.fragmentShader, uniforms: { ...material.uniforms, uPitBox: none }, side: THREE.DoubleSide });
+  const under = new THREE.ShaderMaterial({ defines: { ...material.defines }, vertexShader: material.vertexShader, fragmentShader: material.fragmentShader, uniforms: { ...material.uniforms, uPitBox: none }, side: material.side });
   const { position, normal } = pitWalls(pits, plainGround(hills), (ring) => THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []));
   const mesh = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(position, 3)).setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3)), under);
   return mesh;

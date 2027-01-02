@@ -1,7 +1,9 @@
-import { clearedBy, clearWords, heldBy, keepersOf, MARK, forPlaces, mayClear, mergersOf, objection, openHeads, pullUrl, RELEASED, same, twinsOf, UNLISTED, UNSURE } from "../../scripts/clearing.mjs";
+import { clearedBy, clearWords, heldBy, keepersOf, MARK, forPlaces, mayClear, mergersOf, objection, openHeads, pullUrl, RELEASED, REPO, same, twinsOf, UNLISTED, UNSURE } from "../../scripts/clearing.mjs";
+import { waitsForClaude } from "../../scripts/kinds.mjs";
 import { SITE } from "./brand.ts";
 import { cardKeyOf, claudeCardOf, newestCard, optionsOf, recordOf, shaOf, type Choice, type Comment, type Item, type RawPull } from "./decisions.ts";
 import { lastHold, MOVING, PROJECT, REQUIRED, standing, type Moving } from "./queue.ts";
+const OWNER = REPO.split("/")[0];
 
 // What Submit on /dev/approvals-queue does with somebody's decisions. Everything is written on GitHub in that person's own name, and nothing is kept here.
 // A Go is the same `train` mark that `npm run finish -- 31 --train` writes, on the very commit that the person saw. The next merge train then asks everything again, and lands it. The site itself never merges.
@@ -83,6 +85,8 @@ export function undoOf(body: unknown): Undo | null {
 }
 /** What a choice does here, or null for a choice in a card's own words that only a person or an agent can carry out. */
 export const doesOf = (choice: string) => (/^(go|not yet|no)(?=:|$)/i.exec(choice.trim())?.[1].toLowerCase() ?? null) as "go" | "not yet" | "no" | null;
+/** A Go without a note that this browser kept for a commit that is cleared already, here, by an agent or in another browser, and that needs nobody now. Sent again, it would only set the same mark twice, so the page leaves it out. */
+export const doneGo = (c: Choice | undefined, i: Item) => !!c && doesOf(c.choice) === "go" && !c.note.trim() && (c.head ?? c.sha) === i.head && i.state === "train" && i.tab !== "person";
 /** The Go of a card, or null when it has more than one, so that somebody has to read which. */
 export function goOf(i: Item): string | null { const all = optionsOf(i).filter((o) => doesOf(o) === "go"); return all.length === 1 ? all[0] : null; }
 /** What is written for a choice: what its card says beyond the plain word, then the note. */
@@ -105,13 +109,13 @@ async function look(numbers: number[], heads: boolean, { ask, me }: Tools): Prom
 
 const commitOf = (p: Pull) => p.newest.nodes[0]?.commit, markOf = (p: Pull) => commitOf(p)?.status?.mark ?? null;
 
-/** This is deliberately not a choice: no batch, saved Go or swipe can remove a label. */
-export type Release = { event: string; record: string; decision: Said; approve: boolean; confirmed: boolean };
+/** The page can choose several releases, but each asks the server separately and has its own checks. A saved Go, swipe or copied choice never removes a label. */
+export type Release = { by?: string; event: string; record: string; decision: Said; approve: boolean; confirmed: boolean };
 export type Outcome = { released: boolean | null; blocked?: No | "marked"; approval?: Answer };
 export function releaseOf(body: unknown): Release | null {
   const r = (body as { release?: Release } | null)?.release;
   return r && typeof r.approve === "boolean" && typeof r.confirmed === "boolean" && typeof r.event === "string" && !!r.event && r.event.length <= 200
-    && typeof r.record === "string" && r.record.length <= 300 && batchOf({ dry: true, decisions: [r.decision] }) && r.decision.sha === r.decision.head
+    && (r.by === undefined || (typeof r.by === "string" && r.by.length <= 39)) && typeof r.record === "string" && r.record.length <= 300 && batchOf({ dry: true, decisions: [r.decision] }) && r.decision.sha === r.decision.head
     && doesOf(r.decision.choice) === "go" ? r : null;
 }
 
@@ -128,7 +132,7 @@ export async function release(r: Release, tools: Tools, canWrite: () => Promise<
   let released: boolean | null = false;
   const stop = (why: Reason): Outcome => ({ released, blocked: { why } });
   try {
-    if (!await canWrite()) return stop("role");
+    if ((r.by !== undefined && !same(r.by, me)) || !await canWrite()) return stop("role");
     const first = await look([number], false, tools), initial = first.pulls.get(number);
     if (!initial || initial.headRefOid !== d.head) return stop("moved");
     if (first.id !== id || !first.people.has(me.toLowerCase())) return stop("role");
@@ -145,8 +149,9 @@ export async function release(r: Release, tools: Tools, canWrite: () => Promise<
     const latest = statuses.find((s) => s.context === MARK);
     if (markOf(p)?.state === "SUCCESS" || p.commits?.nodes?.[0]?.commit.status?.context?.state === "SUCCESS" || latest?.state === "success") return { released, blocked: "marked" };
     if (twinsOf(l.heads, number, d.sha) || p.said.totalCount !== p.said.nodes.length || now() - Date.parse(d.read) > LASTS || Date.parse(d.read) > now()) return stop("look");
+    const card = cardOf(p, l.people);
+    if ((card ? `${card.url}@${card.at}` : "") !== d.card) return stop("card");
     if (approve) {
-      const card = cardOf(p, l.people);
       if (card && card.options.filter((o) => doesOf(o) === "go").length !== 1) return stop("option");
       if (latest && Date.parse(latest.created_at) >= since(d.read, now())) return stop("old");
       const tags = p.tags.nodes.filter((t) => t.name !== "hold");
@@ -206,12 +211,13 @@ export function whyNot(d: Said, p: Pull | undefined, l: Pick<Look, "main" | "peo
   if (!files || !p.author || [p.tags, p.said, p.judged].some((x) => x.nodes.length !== x.totalCount) || (commitOf(p)?.statusCheckRollup?.contexts.totalCount ?? 0) > 100 || p.body?.startsWith("<!-- take-back ") || p.headRefName.startsWith("take-back/")) return { why: "look" };
   if (!mayClear(l.people, me, p.author.login, files, l.places)) return { why: "role" };
   if (files.some((f) => f.startsWith(".github/"))) return { why: "github" };
-  const read = since(d.read, now), stands = standing(p, false, new Date(read));
+  const read = since(d.read, now), stands = standing(p, false, new Date(read), waitsForClaude(files, l.places));
   if (p.isDraft) return { why: "draft" };
   if (p.tags.nodes.some((t) => t.name === "hold")) return { why: "hold" };
   if (REQUIRED.some((name) => stands.checks.find((c) => c.name === name)?.result !== "pass")) return { why: "checks" };
   if (stands.claude === "fail") return { why: "claude" };
-  if (stands.claude !== "pass" && !unsure(p)) return { why: "waiting" };
+  // As in auto-merge.mjs: what Claude doesn't read waits only for a person, and William's own, cleared by himself, doesn't wait for Claude either.
+  if (!["pass", "unread"].includes(stands.claude) && !unsure(p) && !(same(p.author.login, me) && same(me, OWNER))) return { why: "waiting" };
   const blocked = objections(p, me, read);
   if (blocked) return blocked;
   const held = heldBy((p.assignees?.nodes ?? []).map((a) => a.login), me, forPlaces(files, l.places), keepersOf(p.said.nodes));
